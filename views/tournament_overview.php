@@ -3,7 +3,7 @@ session_start();
 require_once "../config/connection.php";
 
 if (!isset($_SESSION['email'])) {
-    header("Location: ../views/login.php");
+    header("Location: ../auth/login.php");
     exit();
 }
 

@@ -55,24 +55,24 @@ function generateFixture($tournament_id, $version_id) {
         }
         
         // Guardar fixtures en la base de datos
-    $stmt = $con->prepare("INSERT INTO fixtures (tournament_version_id, home_team_id, away_team_id, match_date, match_time) VALUES (?, ?, ?, ?, ?)");
-    
-    foreach ($fixtures as $fixture) {
-        $stmt->bind_param("iiiss", $version_id, $fixture['home_team_id'], $fixture['away_team_id'], $fixture['date'], $fixture['time']);
-        if (!$stmt->execute()) {
-            throw new Exception('Error al guardar los fixtures: ' . $stmt->error);
+        $stmt = $con->prepare("INSERT INTO fixtures (tournament_version_id, home_team_id, away_team_id, match_date, match_time) VALUES (?, ?, ?, ?, ?)");
+        
+        foreach ($fixtures as $fixture) {
+            $stmt->bind_param("iiiss", $version_id, $fixture['home_team_id'], $fixture['away_team_id'], $fixture['date'], $fixture['time']);
+            if (!$stmt->execute()) {
+                throw new Exception('Error al guardar los fixtures: ' . $stmt->error);
+            }
         }
-    }
 
-    // Inicializar tabla de posiciones
-    $stmt = $con->prepare("INSERT INTO standings (tournament_version_id, team_id, played, won, drawn, lost, goals_for, goals_against, points) VALUES (?, ?, 0, 0, 0, 0, 0, 0, 0)");
-    
-    foreach ($teams as $team) {
-        $stmt->bind_param("ii", $version_id, $team['id']);
-        if (!$stmt->execute()) {
-            throw new Exception('Error al inicializar la tabla de posiciones: ' . $stmt->error);
+        // Inicializar tabla de posiciones
+        $stmt = $con->prepare("INSERT INTO standings (tournament_version_id, team_id, played, won, drawn, lost, goals_for, goals_against, points) VALUES (?, ?, 0, 0, 0, 0, 0, 0, 0)");
+        
+        foreach ($teams as $team) {
+            $stmt->bind_param("ii", $version_id, $team['id']);
+            if (!$stmt->execute()) {
+                throw new Exception('Error al inicializar la tabla de posiciones: ' . $stmt->error);
+            }
         }
-    }
 
         $con->commit();
         return ['success' => true, 'message' => 'Fixture generado exitosamente'];
@@ -82,6 +82,7 @@ function generateFixture($tournament_id, $version_id) {
         return ['success' => false, 'message' => $e->getMessage()];
     }
 }
+
 function generateLeagueFixtures($teams, $tournament) {
     $fixtures = [];
     $num_teams = count($teams);
@@ -109,52 +110,62 @@ function generateLeagueFixtures($teams, $tournament) {
     $total_minutes = ($time_diff->h * 60) + $time_diff->i;
     $match_duration = 120; // 2 hours per match including buffer
     $slots_per_day = max(1, floor($total_minutes / $match_duration));
-    
+
+    // Create a round-robin schedule
+    $schedule = [];
+    for ($i = 0; $i < $rounds; $i++) {
+        $round = [];
+        for ($j = 0; $j < $matches_per_round; $j++) {
+            $home = ($i + $j) % ($num_teams - 1);
+            $away = ($num_teams - 1 - $j + $i) % ($num_teams - 1);
+            
+            // Last team stays in the last position, others rotate
+            if ($j == 0) {
+                $away = $num_teams - 1;
+            }
+            
+            $round[] = [$home, $away];
+        }
+        $schedule[] = $round;
+    }
+
     $current_date = clone $start_date;
-    $total_matches = $rounds * $matches_per_round;
     $match_count = 0;
-    
-    while ($match_count < $total_matches && $current_date <= $end_date) {
-        if (in_array($current_date->format('l'), $playing_days)) {
-            for ($slot = 0; $slot < $slots_per_day && $match_count < $total_matches; $slot++) {
-                $round = floor($match_count / $matches_per_round);
-                $match = $match_count % $matches_per_round;
-                
-                $home_team = $teams[$match];
-                $away_team = $teams[$num_teams - 1 - $match];
-                
-                if ($match == 0 && $round % 2 == 1) {
-                    $temp = $home_team;
-                    $home_team = $away_team;
-                    $away_team = $temp;
+    $total_matches = $rounds * $matches_per_round;
+
+    foreach ($schedule as $round) {
+        foreach ($round as $match) {
+            while ($current_date <= $end_date) {
+                if (in_array($current_date->format('l'), $playing_days)) {
+                    $slot = $match_count % $slots_per_day;
+                    $match_time = clone $start_time;
+                    $match_time->modify('+' . ($slot * $match_duration) . ' minutes');
+                    
+                    if ($match_time > $end_time) {
+                        $match_time = clone $end_time;
+                    }
+                    
+                    $fixtures[] = [
+                        'home_team_id' => $teams[$match[0]]['id'],
+                        'away_team_id' => $teams[$match[1]]['id'],
+                        'date' => $current_date->format('Y-m-d'),
+                        'time' => $match_time->format('H:i:s')
+                    ];
+                    
+                    $match_count++;
+                    if ($match_count % $slots_per_day == 0) {
+                        $current_date->modify('+1 day');
+                    }
+                    break;
                 }
-                
-                $match_time = clone $start_time;
-                $match_time->modify('+' . ($slot * $match_duration) . ' minutes');
-                
-                if ($match_time > $end_time) {
-                    $match_time = clone $end_time;
-                }
-                
-                $fixtures[] = [
-                    'home_team_id' => $home_team['id'],
-                    'away_team_id' => $away_team['id'],
-                    'date' => $current_date->format('Y-m-d'),
-                    'time' => $match_time->format('H:i:s')
-                ];
-                
-                $match_count++;
+                $current_date->modify('+1 day');
+            }
+            
+            if ($current_date > $end_date) {
+                throw new Exception('No hay suficientes días disponibles para programar todos los partidos.');
             }
         }
-        $current_date->modify('+1 day');
     }
-    
-    if ($match_count < $total_matches) {
-        throw new Exception('No hay suficientes días disponibles para programar todos los partidos.');
-    }
-    
-    $last_team = array_pop($teams);
-    array_splice($teams, 1, 0, [$last_team]);
     
     return $fixtures;
 }

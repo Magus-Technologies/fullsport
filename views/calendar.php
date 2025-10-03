@@ -1,7 +1,7 @@
 <?php
 session_start();
 if (!isset($_SESSION['email'])) {
-    header("Location: ../views/login.php");
+    header("Location: ../auth/login.php");
     exit();
 }
 require_once "../config/connection.php";
@@ -200,7 +200,11 @@ $fixtures = $result->fetch_all(MYSQLI_ASSOC);
             <h1 class="text-2xl font-bold mb-6">Calendario de Partidos</h1>
             <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                 <?php foreach ($fixtures as $fixture): ?>
-                    <div class="bg-[#1E293B] rounded-lg p-4 shadow-md">
+                    <div class="bg-[#1E293B] rounded-lg p-4 shadow-md relative">
+                        <button onclick="window.location.href='match_control.php?fixture_id=<?php echo $fixture['id']; ?>'"
+                            class="absolute top-2 right-2 p-1 text-white bg-transparent-500 rounded hover:bg-purple-600">
+                            <i class="fas fa-edit"></i> <!-- Asegúrate de tener Font Awesome o el ícono que desees -->
+                        </button>
                         <div class="text-lg font-semibold mb-2 text-center">
                             <?php echo htmlspecialchars($fixture['home_team']); ?> vs
                             <?php echo htmlspecialchars($fixture['away_team']); ?>
@@ -215,13 +219,6 @@ $fixtures = $result->fetch_all(MYSQLI_ASSOC);
                             <span class="px-3 py-1 bg-[#7C3AED] text-white text-xs rounded-full">
                                 <?php echo htmlspecialchars($fixture['status']); ?>
                             </span>
-                        </div>
-                        <div class="mt-3 text-center">
-                            <button
-                                onclick="window.location.href='match_control.php?fixture_id=<?php echo $fixture['id']; ?>'"
-                                class="px-4 py-2 bg-blue-500 text-white rounded hover:bg-blue-600">
-                                Editar Partido
-                            </button>
                         </div>
                     </div>
                 <?php endforeach; ?>

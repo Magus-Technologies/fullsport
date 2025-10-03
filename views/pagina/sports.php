@@ -1,6 +1,7 @@
 <?php
 
-require_once $_SERVER['DOCUMENT_ROOT'] . '/fixturepro/config/connection.php';
+require_once __DIR__ . '/../../config/connection.php';
+
 
 // Obtener torneos de la base de datos
 $sql = "SELECT t.*, tv.id AS version_id FROM tournaments t JOIN tournament_versions tv ON t.id = tv.tournament_id"; // Asegúrate de que la tabla se llame 'tournaments'
@@ -18,8 +19,8 @@ $tournaments = $result->fetch_all(MYSQLI_ASSOC);
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Full Sports - Explora tus deportes favoritos</title>
     <script src="https://cdn.tailwindcss.com"></script>
-    <link href="/fixturepro/css/app.css" rel="stylesheet">
-    <script src="/fixturepro/js/app.js"></script>
+    <link href="css/app.css" rel="stylesheet">
+    <script src="js/app.js"></script>
     <style>
         /* Estilos generales */
         body {
@@ -192,10 +193,10 @@ $tournaments = $result->fetch_all(MYSQLI_ASSOC);
         <div class="card">
             <!-- Imagen como portada -->
             <?php if (!empty($tournament['logo_image'])): ?>
-                <img src="/fixturepro/public/<?php echo htmlspecialchars($tournament['logo_image']); ?>"
+                <img src="/public/<?php echo htmlspecialchars($tournament['logo_image']); ?>"
                      alt="Logo del torneo <?php echo htmlspecialchars($tournament['name']); ?>" class="card-img">
             <?php else: ?>
-                <img src="/fixturepro/public/img/sportslogo.png" alt="Logo predeterminado" class="card-img">
+                <img src="/public/img/sportslogo.png" alt="Logo predeterminado" class="card-img">
             <?php endif; ?>
             <!-- Contenido debajo de la imagen -->
             <div class="card-content">

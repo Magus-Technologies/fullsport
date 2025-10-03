@@ -1,6 +1,7 @@
 <?php
 session_start();
 require_once "../config/connection.php";
+require_once "../controllers/StandingController.php";
 
 if (!isset($_SESSION['email'])) {
     header("Location: ../views/login.php");
@@ -17,7 +18,8 @@ if (!$fixture_id) {
 $match_query = "SELECT f.*, 
                 ht.name as home_team_name, ht.id as home_team_id,
                 at.name as away_team_name, at.id as away_team_id,
-                tv.name as tournament_name, tc.name as category_name
+                tv.name as tournament_name, tc.name as category_name,
+                tv.id as tournament_version_id
                 FROM fixtures f 
                 JOIN teams ht ON f.home_team_id = ht.id 
                 JOIN teams at ON f.away_team_id = at.id 
@@ -46,9 +48,10 @@ $home_players = getPlayers($con, $match['home_team_id'], $fixture_id);
 $away_players = getPlayers($con, $match['away_team_id'], $fixture_id);
 
 // Obtener eventos del partido
-$events_query = "SELECT me.*, p.full_name, p.shirt_number, p.team_id 
+$events_query = "SELECT me.*, p.full_name, p.shirt_number, t.name as team_name
                  FROM match_events me 
                  JOIN players p ON me.player_id = p.id 
+                 JOIN teams t ON p.team_id = t.id
                  WHERE me.fixture_id = ? 
                  ORDER BY me.minute ASC";
 $stmt = $con->prepare($events_query);
@@ -60,19 +63,33 @@ $events = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $home_score = $_POST['home_score'] ?? 0;
     $away_score = $_POST['away_score'] ?? 0;
+    $match_status = $_POST['match_status'] ?? 'Completado';
     
     $con->begin_transaction();
     
+    $standingController = new StandingController($con);
+    
     try {
-        // Actualizar resultado
+        // Obtener los resultados anteriores del partido
+        $old_scores_query = "SELECT home_team_score, away_team_score FROM fixtures WHERE id = ?";
+        $stmt = $con->prepare($old_scores_query);
+        $stmt->bind_param("i", $fixture_id);
+        $stmt->execute();
+        $old_scores = $stmt->get_result()->fetch_assoc();
+        $old_home_score = $old_scores['home_team_score'];
+        $old_away_score = $old_scores['away_team_score'];
+
+        // Actualizar resultado y estado
         $update_query = "UPDATE fixtures SET 
                         home_team_score = ?, 
                         away_team_score = ?,
-                        status = 'Completado' 
+                        status = ?
                         WHERE id = ?";
         $stmt = $con->prepare($update_query);
-        $stmt->bind_param("iii", $home_score, $away_score, $fixture_id);
+        $stmt->bind_param("iisi", $home_score, $away_score, $match_status, $fixture_id);
         $stmt->execute();
+
+
 
         // Actualizar jugadores titulares y suplentes
         $delete_players = "DELETE FROM match_players WHERE fixture_id = ?";
@@ -83,28 +100,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $insert_player = "INSERT INTO match_players (fixture_id, player_id, is_starter) VALUES (?, ?, ?)";
         $stmt = $con->prepare($insert_player);
 
-        foreach ($_POST['home_starters'] as $player_id) {
-            $stmt->bind_param("iii", $fixture_id, $player_id, $is_starter);
-            $is_starter = 1;
-            $stmt->execute();
-        }
+        foreach (['home', 'away'] as $team) {
+            $starters = $_POST["{$team}_starters"] ?? [];
+            $subs = $_POST["{$team}_subs"] ?? [];
 
-        foreach ($_POST['away_starters'] as $player_id) {
-            $stmt->bind_param("iii", $fixture_id, $player_id, $is_starter);
-            $is_starter = 1;
-            $stmt->execute();
-        }
+            foreach ($starters as $player_id) {
+                $stmt->bind_param("iii", $fixture_id, $player_id, $is_starter);
+                $is_starter = 1;
+                $stmt->execute();
+            }
 
-        foreach ($_POST['home_subs'] as $player_id) {
-            $stmt->bind_param("iii", $fixture_id, $player_id, $is_starter);
-            $is_starter = 0;
-            $stmt->execute();
-        }
-
-        foreach ($_POST['away_subs'] as $player_id) {
-            $stmt->bind_param("iii", $fixture_id, $player_id, $is_starter);
-            $is_starter = 0;
-            $stmt->execute();
+            foreach ($subs as $player_id) {
+                $stmt->bind_param("iii", $fixture_id, $player_id, $is_starter);
+                $is_starter = 0;
+                $stmt->execute();
+            }
         }
 
         // Guardar eventos
@@ -115,28 +125,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmt->execute();
 
             $insert_event = "INSERT INTO match_events 
-                           (fixture_id, player_id, event_type, card_type, minute, details) 
-                           VALUES (?, ?, ?, ?, ?, ?)";
+                           (fixture_id, player_id, event_type, card_type, minute, details, player_in_id) 
+                           VALUES (?, ?, ?, ?, ?, ?, ?)";
             $stmt = $con->prepare($insert_event);
 
             foreach ($_POST['events'] as $event) {
-                $event_type = $event['type'];
-                $card_type = $event['type'] === 'card' ? $event['card_type'] : null;
+                $event_type = $event['event_type'];
+                $card_type = $event['event_type'] === 'card' ? $event['card_type'] : null;
                 $details = $event['details'] ?? null;
-                $stmt->bind_param("iissss", $fixture_id, $event['player_id'], 
-                                $event_type, $card_type, $event['minute'], $details);
+                $player_in_id = $event['event_type'] === 'substitution' ? $event['player_in_id'] : null;
+                $stmt->bind_param("iissisi", $fixture_id, $event['player_id'], 
+                                $event_type, $card_type, $event['minute'], $details, $player_in_id);
                 $stmt->execute();
             }
         }
 
+        // Actualizar la tabla de posiciones
+        $standingController->updateStandings(
+            $match['tournament_version_id'], 
+            $match['home_team_id'], 
+            $match['away_team_id'], 
+            $home_score, 
+            $away_score, 
+            $old_home_score, 
+            $old_away_score
+        );
+
         $con->commit();
-        header("Location: match_control.php?fixture_id=$fixture_id&success=1");
+        echo json_encode(['success' => true]);
         exit();
     } catch (Exception $e) {
         $con->rollback();
-        $error = $e->getMessage();
+        echo json_encode(['success' => false, 'error' => $e->getMessage()]);
+        exit();
     }
-
 }
 ?>
 
@@ -209,6 +231,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         .btn-secondary {
             background-color: var(--secondary);
+            color: white;
+        }
+
+        .btn-danger {
+            background-color: var(--danger);
             color: white;
         }
 
@@ -355,12 +382,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             color: white;
         }
 
-        .badge-foul {
-            background-color: var(--secondary);
-            color: white;
-        }
-
-        .badge-penalty {
+        .badge-substitution {
             background-color: var(--primary);
             color: white;
         }
@@ -400,16 +422,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     <i class="ri-file-text-line"></i>
                     Generar Acta
                 </button>
+                <button class="btn btn-danger" onclick="suspendMatch()">
+                    <i class="ri-stop-circle-line"></i>
+                    Suspender Partido
+                </button>
             </div>
         </div>
 
+        <form id="matchForm">
         <div class="match-info">
-            <h2><?php echo htmlspecialchars($match['home_team_name']); ?> vs <?php echo htmlspecialchars($match['away_team_name']); ?></h2>
-            <p><?php echo date('d/m/Y', strtotime($match['match_date'])); ?> - <?php echo date('H:i', strtotime($match['match_time'])); ?></p>
-            <p><?php echo htmlspecialchars($match['tournament_name']); ?></p>
-        </div>
+                <h2><?php echo htmlspecialchars($match['home_team_name']); ?> vs <?php echo htmlspecialchars($match['away_team_name']); ?></h2>
+                <p><?php echo date('d/m/Y', strtotime($match['match_date'])); ?> - <?php echo date('H:i', strtotime($match['match_time'])); ?></p>
+                <p><?php echo htmlspecialchars($match['tournament_name']); ?></p>
+                <p>Estado: <span id="matchStatus"><?php echo $match['status']; ?></span></p>
+            </div>
+ 
 
-        <form id="matchForm" method="POST">
             <div class="score-container">
                 <div class="team-section">
                     <div class="team-header">
@@ -417,34 +445,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         <input type="number" name="home_score" class="form-control" style="width: 80px" 
                                value="<?php echo $match['home_team_score'] ?? 0; ?>" min="0">
                     </div>
-                    <div class="player-selector">
-                        <div class="player-column">
-                            <h4>Titulares</h4>
-                            <div id="homeStarters" class="player-list">
-                                <?php foreach ($home_players as $player): 
-                                    if ($player['is_starter']): ?>
-                                <div class="player-item" draggable="true" data-player-id="<?php echo $player['id']; ?>">
-                                    <span class="player-number"><?php echo $player['shirt_number']; ?></span>
-                                    <?php echo htmlspecialchars($player['full_name']); ?>
-                                    <input type="hidden" name="home_starters[]" value="<?php echo $player['id']; ?>">
-                                </div>
-                                <?php endif; endforeach; ?>
-                            </div>
-                        </div>
-                        <div class="player-column">
-                            <h4>Suplentes</h4>
-                            <div id="homeSubs" class="player-list">
-                                <?php foreach ($home_players as $player): 
-                                    if (!$player['is_starter']): ?>
-                                <div class="player-item" draggable="true" data-player-id="<?php echo $player['id']; ?>">
-                                    <span class="player-number"><?php echo $player['shirt_number']; ?></span>
-                                    <?php echo htmlspecialchars($player['full_name']); ?>
-                                    <input type="hidden" name="home_subs[]" value="<?php echo $player['id']; ?>">
-                                </div>
-                                <?php endif; endforeach; ?>
-                            </div>
-                        </div>
-                    </div>
+                    <button type="button" class="btn btn-primary" onclick="openLineupModal('home')">Asignar Titulares</button>
+                    <div class="player-list" id="homePlayersList"></div>
                 </div>
 
                 <div class="team-section">
@@ -453,37 +455,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         <input type="number" name="away_score" class="form-control" style="width: 80px"
                                value="<?php echo $match['away_team_score'] ?? 0; ?>" min="0">
                     </div>
-                    <div class="player-selector">
-                        <div class="player-column">
-                            <h4>Titulares</h4>
-                            <div id="awayStarters" class="player-list">
-                                <?php foreach ($away_players as $player): 
-                                    if ($player['is_starter']): ?>
-                                <div class="player-item" draggable="true" data-player-id="<?php echo $player['id']; ?>">
-                                    <span class="player-number"><?php echo $player['shirt_number']; ?></span>
-                                    <?php echo htmlspecialchars($player['full_name']); ?>
-                                    <input type="hidden" name="away_starters[]" value="<?php echo $player['id']; ?>">
-                                </div>
-                                <?php endif; endforeach; ?>
-                            </div>
-                        </div>
-                        <div class="player-column">
-                            <h4>Suplentes</h4>
-                            <div id="awaySubs" class="player-list">
-                                <?php foreach ($away_players as $player): 
-                                    if (!$player['is_starter']): ?>
-                                <div class="player-item" draggable="true" data-player-id="<?php echo $player['id']; ?>">
-                                    <span class="player-number"><?php echo $player['shirt_number']; ?></span>
-                                    <?php echo htmlspecialchars($player['full_name']); ?>
-                                    <input type="hidden" name="away_subs[]" value="<?php echo $player['id']; ?>">
-                                </div>
-                                <?php endif; endforeach; ?>
-                            </div>
-                        </div>
-                    </div>
+                    <button type="button" class="btn btn-primary" onclick="openLineupModal('away')">Asignar Titulares</button>
+                    <div class="player-list" id="awayPlayersList"></div>
                 </div>
             </div>
-
+            <div class="form-group">
+                    <label for="referee">Árbitro:</label>
+                    <select name="referee_id" id="referee" class="form-control">
+                        <option value="">Seleccionar árbitro</option>
+                        <?php foreach ($referees as $referee): ?>
+                            <option value="<?php echo $referee['id']; ?>" <?php echo ($referee['id'] == $match['referee_id']) ? 'selected' : ''; ?>>
+                                <?php echo htmlspecialchars($referee['full_name']); ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
             <div class="events-section">
                 <h3>Eventos del Partido</h3>
                 <button type="button" class="btn btn-primary" onclick="openEventModal()">Agregar Evento</button>
@@ -499,20 +485,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         </form>
     </div>
 
+    <!-- Modal para asignar jugadores titulares -->
+    <div id="lineupModal" class="modal">
+        <div class="modal-content">
+            <h3 style="margin-bottom: 1.5rem;">Asignar Jugadores Titulares</h3>
+            <div class="form-group">
+                <label for="startersSelect">Selecciona 11 jugadores titulares:</label>
+                <select id="startersSelect" class="form-control" multiple size="15">
+                    <!-- Los jugadores se cargarán dinámicamente aquí -->
+                </select>
+            </div>
+            <div style="display: flex; justify-content: flex-end; gap: 1rem; margin-top: 1.5rem;">
+                <button class="btn btn-secondary" onclick="closeLineupModal()">Cancelar</button>
+                <button class="btn btn-primary" onclick="saveLineup()">Guardar</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Modal para agregar eventos -->
     <div id="eventModal" class="modal">
         <div class="modal-content">
             <h3 style="margin-bottom: 1.5rem;">Agregar Evento</h3>
-            <input type="hidden" id="eventPlayerId">
-            <input type="hidden" id="eventPlayerName">
             
             <div class="form-group">
                 <label>Tipo de Evento</label>
                 <select id="eventType" class="form-control" onchange="toggleEventFields()">
                     <option value="goal">Gol</option>
                     <option value="card">Tarjeta</option>
-                    <option value="foul">Falta</option>
-                    <option value="penalty">Penal</option>
+                    <option value="substitution">Sustitución</option>
                 </select>
             </div>
 
@@ -525,20 +525,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             </div>
 
             <div class="form-group">
+                <label>Equipo</label>
+                <select id="eventTeam" class="form-control" onchange="updatePlayerSelect()">
+                    <option value="home"><?php echo htmlspecialchars($match['home_team_name']); ?></option>
+                    <option value="away"><?php echo htmlspecialchars($match['away_team_name']); ?></option>
+                </select>
+            </div>
+
+            <div class="form-group">
                 <label>Minuto</label>
                 <input type="number" id="eventMinute" class="form-control" min="1" max="90">
             </div>
 
             <div class="form-group">
-                <label>Jugador</label>
-                <select id="eventPlayer" class="form-control">
-                    <option value="">Seleccionar jugador</option>
-                    <?php foreach (array_merge($home_players, $away_players) as $player): ?>
-                        <option value="<?php echo $player['id']; ?>" data-team="<?php echo $player['team_id']; ?>">
-                            <?php echo htmlspecialchars($player['full_name']); ?> (<?php echo $player['shirt_number']; ?>)
-                        </option>
-                    <?php endforeach; ?>
-                </select>
+                <label id="playerLabel">Jugador</label>
+                <select id="eventPlayer" class="form-control"></select>
+            </div>
+
+            <div id="playerInContainer" class="form-group" style="display: none;">
+                <label>Jugador que entra</label>
+                <select id="eventPlayerIn" class="form-control"></select>
             </div>
 
             <div class="form-group">
@@ -555,9 +561,89 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     <script>
         let matchEvents = <?php echo json_encode($events); ?>;
+        let homePlayers = <?php echo json_encode($home_players); ?>;
+        let awayPlayers = <?php echo json_encode($away_players); ?>;
+        let currentTeam = '';
+
+        function openLineupModal(team) {
+            currentTeam = team;
+            const modal = document.getElementById('lineupModal');
+            const select = document.getElementById('startersSelect');
+    
+            select.innerHTML = '';
+    
+            const players = team === 'home' ? homePlayers : awayPlayers;
+    
+            players.forEach(player => {
+                const option = document.createElement('option');
+                option.value = player.id;
+                option.textContent = `${player.shirt_number} - ${player.full_name} - ${player.position}`;
+                option.selected = player.is_starter;
+                select.appendChild(option);
+            });
+    
+            modal.style.display = 'flex';
+        }
+
+        function closeLineupModal() {
+            document.getElementById('lineupModal').style.display = 'none';
+        }
+
+        function saveLineup() {
+            const select = document.getElementById('startersSelect');
+            const selectedPlayers = Array.from(select.selectedOptions).map(option => option.value);
+    
+            if (selectedPlayers.length !== 11) {
+                alert('Debes seleccionar exactamente 11 jugadores titulares');
+                return;
+            }
+    
+            const players = currentTeam === 'home' ? homePlayers : awayPlayers;
+            players.forEach(player => {
+                player.is_starter = selectedPlayers.includes(player.id.toString());
+            });
+    
+            updatePlayerList(currentTeam);
+            closeLineupModal();
+        }
+
+        function updatePlayerList(team) {
+            const playersList = document.getElementById(`${team}PlayersList`);
+            playersList.innerHTML = '';
+    
+            const players = team === 'home' ? homePlayers : awayPlayers;
+    
+            const starters = players.filter(p => p.is_starter);
+            const subs = players.filter(p => !p.is_starter);
+    
+            playersList.innerHTML += '<h4>Titulares</h4>';
+            starters.forEach(player => {
+                playersList.innerHTML += `
+                    <div class="player-card">
+                        <div class="player-info">
+                            <span class="player-number">${player.shirt_number}</span>
+                            <span>${player.full_name} - ${player.position}</span>
+                        </div>
+                    </div>
+                `;
+            });
+    
+            playersList.innerHTML += '<h4>Suplentes</h4>';
+            subs.forEach(player => {
+                playersList.innerHTML += `
+                    <div class="player-card">
+                        <div class="player-info">
+                            <span class="player-number">${player.shirt_number}</span>
+                            <span>${player.full_name} - ${player.position}</span>
+                        </div>
+                    </div>
+                `;
+            });
+        }
 
         function openEventModal() {
             document.getElementById('eventModal').style.display = 'flex';
+            updatePlayerSelect();
         }
 
         function closeEventModal() {
@@ -565,7 +651,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             document.getElementById('eventMinute').value = '';
             document.getElementById('eventType').value = 'goal';
             document.getElementById('cardTypeContainer').style.display = 'none';
+            document.getElementById('playerInContainer').style.display = 'none';
             document.getElementById('eventPlayer').value = '';
+            document.getElementById('eventPlayerIn').value = '';
             document.getElementById('eventDetails').value = '';
         }
 
@@ -573,11 +661,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             const eventType = document.getElementById('eventType').value;
             document.getElementById('cardTypeContainer').style.display = 
                 eventType === 'card' ? 'block' : 'none';
+            document.getElementById('playerInContainer').style.display = 
+                eventType === 'substitution' ? 'block' : 'none';
+            document.getElementById('playerLabel').textContent = 
+                eventType === 'substitution' ? 'Jugador que sale' : 'Jugador';
+        }
+
+        function updatePlayerSelect() {
+            const team = document.getElementById('eventTeam').value;
+            const playerSelect = document.getElementById('eventPlayer');
+            const playerInSelect = document.getElementById('eventPlayerIn');
+            playerSelect.innerHTML = '';
+            playerInSelect.innerHTML = '';
+            const players = team === 'home' ? homePlayers : awayPlayers;
+            players.forEach(player => {
+                const option = document.createElement('option');
+                option.value = player.id;
+                option.textContent = `${player.shirt_number} - ${player.full_name}`;
+                playerSelect.appendChild(option);
+                
+                const optionIn = option.cloneNode(true);
+                playerInSelect.appendChild(optionIn);
+            });
         }
 
         function saveEvent() {
             const eventType = document.getElementById('eventType').value;
             const minute = document.getElementById('eventMinute').value;
+            const team = document.getElementById('eventTeam').value;
             const playerId = document.getElementById('eventPlayer').value;
             const details = document.getElementById('eventDetails').value;
 
@@ -588,20 +699,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             const playerOption = document.querySelector(`#eventPlayer option[value="${playerId}"]`);
             const playerName = playerOption.textContent;
-            const teamId = playerOption.dataset.team;
 
             const event = {
                 id: Date.now(), // Temporal ID for new events
                 player_id: playerId,
-                player_name: playerName,
-                team_id: teamId,
-                type: eventType,
+                full_name: playerName,
+                team_name: team === 'home' ? '<?php echo $match['home_team_name']; ?>' : '<?php echo $match['away_team_name']; ?>',
+                event_type: eventType,
                 minute: parseInt(minute),
                 details: details
             };
 
             if (eventType === 'card') {
                 event.card_type = document.getElementById('cardType').value;
+            } else if (eventType === 'substitution') {
+                const playerInId = document.getElementById('eventPlayerIn').value;
+                const playerInOption = document.querySelector(`#eventPlayerIn option[value="${playerInId}"]`);
+                event.player_in_id = playerInId;
+                event.player_in_name = playerInOption.textContent;
             }
 
             matchEvents.push(event);
@@ -623,7 +738,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 eventDiv.className = 'event-card';
                 
                 let badge;
-                switch(event.type) {
+                switch(event.event_type) {
                     case 'goal':
                         badge = `<span class="badge badge-goal">
                             <i class="ri-football-line"></i> ${event.minute}'
@@ -634,22 +749,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             <i class="ri-card-2-line"></i> ${event.minute}'
                         </span>`;
                         break;
-                    case 'foul':
-                        badge = `<span class="badge badge-foul">
-                            <i class="ri-error-warning-line"></i> ${event.minute}'
+                    case 'substitution':
+                        badge = `<span class="badge badge-substitution">
+                            <i class="ri-arrow-left-right-line"></i> ${event.minute}'
                         </span>`;
                         break;
-                    case 'penalty':
-                        badge = `<span class="badge badge-penalty">
-                            <i class="ri-focus-2-line"></i> ${event.minute}'
-                        </span>`;
-                        break;
+                }
+
+                let eventDescription = `${event.full_name} (${event.team_name})`;
+                if (event.event_type === 'substitution') {
+                    eventDescription += ` sale, ${event.player_in_name} entra`;
                 }
 
                 eventDiv.innerHTML = `
                     <div class="player-info">
                         ${badge}
-                        <span>${event.player_name}</span>
+                        <span>${eventDescription}</span>
                     </div>
                     <div>
                         <span>${event.details}</span>
@@ -661,76 +776,65 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 
                 eventsList.appendChild(eventDiv);
             });
+        }
 
-            // Actualizar campos ocultos del formulario
+        function suspendMatch() {
+            if (confirm('¿Está seguro de que desea suspender el partido?')) {
+                document.getElementById('matchStatus').textContent = 'Suspendido';
+                saveChanges();
+            }
+        }
+
+        function saveChanges() {
             const form = document.getElementById('matchForm');
-            const oldFields = form.querySelectorAll('input[name^="events"]');
-            oldFields.forEach(field => field.remove());
+            const formData = new FormData(form);
+            formData.append('match_status', document.getElementById('matchStatus').textContent);
+            
+            // Add lineup information
+            homePlayers.forEach((player, index) => {
+                formData.append(`home_${player.is_starter ? 'starters' : 'subs'}[]`, player.id);
+            });
+            awayPlayers.forEach((player, index) => {
+                formData.append(`away_${player.is_starter ? 'starters' : 'subs'}[]`, player.id);
+            });
 
             matchEvents.forEach((event, index) => {
                 Object.entries(event).forEach(([key, value]) => {
-                    const input = document.createElement('input');
-                    input.type = 'hidden';
-                    input.name = `events[${index}][${key}]`;
-                    input.value = value;
-                    form.appendChild(input);
+                    formData.append(`events[${index}][${key}]`, value);
                 });
             });
-        }
 
-        // Drag and drop functionality
-        const playerLists = document.querySelectorAll('.player-list');
-        playerLists.forEach(list => {
-            list.addEventListener('dragstart', dragStart);
-            list.addEventListener('dragover', dragOver);
-            list.addEventListener('drop', drop);
-        });
-
-        function dragStart(e) {
-            e.dataTransfer.setData('text/plain', e.target.dataset.playerId);
-            e.target.classList.add('dragging');
-        }
-
-        function dragOver(e) {
-            e.preventDefault();
-        }
-
-        function drop(e) {
-            e.preventDefault();
-            const playerId = e.dataTransfer.getData('text');
-            const playerElement = document.querySelector(`[data-player-id="${playerId}"]`);
-            
-            if (e.target.classList.contains('player-list')) {
-                e.target.appendChild(playerElement);
-            } else if (e.target.classList.contains('player-item')) {
-                e.target.parentNode.insertBefore(playerElement, e.target.nextSibling);
-            }
-            
-            playerElement.classList.remove('dragging');
-            updatePlayerInputs();
-        }
-
-        function updatePlayerInputs() {
-            const homeStarters = document.querySelectorAll('#homeStarters .player-item');
-            const homeSubs = document.querySelectorAll('#homeSubs .player-item');
-            const awayStarters = document.querySelectorAll('#awayStarters .player-item');
-            const awaySubs = document.querySelectorAll('#awaySubs .player-item');
-
-            updateInputs(homeStarters, 'home_starters[]');
-            updateInputs(homeSubs, 'home_subs[]');
-            updateInputs(awayStarters, 'away_starters[]');
-            updateInputs(awaySubs, 'away_subs[]');
-        }
-
-        function updateInputs(players, inputName) {
-            players.forEach(player => {
-                const input = player.querySelector('input');
-                input.name = inputName;
+            fetch(window.location.href, {
+                method: 'POST',
+                body: formData
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    alert('Cambios guardados correctamente');
+                    updatePlayerList('home');
+                    updatePlayerList('away');
+                    updateEventsList();
+                } else {
+                    alert('Error al guardar los cambios: ' + data.error);
+                }
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                alert('Error al guardar los cambios');
             });
         }
 
-        // Initialize events list
+        document.getElementById('matchForm').addEventListener('submit', function(e) {
+            e.preventDefault();
+            saveChanges();
+        });
+
+        // Initialize player lists and events list
+        updatePlayerList('home');
+        updatePlayerList('away');
         updateEventsList();
     </script>
 </body>
 </html>
+

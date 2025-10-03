@@ -70,7 +70,7 @@
 
             <!-- Imagen de soporte -->
             <div class="flex justify-center items-center">
-                <img src="../fixturepro/public/img/logo.png" alt="Soporte" class="w-40 md:w-48 lg:w-56 object-contain">
+                <img src="https://fullsportplay.com/public/img/logo.png" alt="Soporte" class="w-40 md:w-48 lg:w-56 object-contain">
             </div>
         </div>
 

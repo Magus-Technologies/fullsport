@@ -56,8 +56,8 @@
 
             <!-- Botones de acción (escritorio) -->
             <div class="hidden lg:flex items-center space-x-4">
-                <a href="./auth/login.php" class="btn-secondary">Iniciar Sesión</a>
-                <a href="./auth/register.php" class="btn-primary">Registrarse</a>
+                <a href="auth/login.php" class="btn-secondary">Iniciar Sesión</a>
+                <a href="auth/register.php" class="btn-primary">Registrarse</a>
             </div>
 
             <!-- Botón del menú móvil -->
@@ -74,8 +74,8 @@
                 <a href="#" class="hover:text-primary transition-colors">Ligas</a>
                 <a href="#" class="hover:text-primary transition-colors">Equipos</a>
                 <a href="#" class="hover:text-primary transition-colors">Jugadores</a>
-                <a href="./auth/login.php" class="btn-secondary w-full text-center">Iniciar Sesión</a>
-                <a href="./auth/register.php" class="btn-primary w-full text-center">Registrarse</a>
+                <a href="auth/login.php" class="btn-secondary w-full text-center">Iniciar Sesión</a>
+                <a href="auth/register.php" class="btn-primary w-full text-center">Registrarse</a>
             </nav>
         </div>
     </header>

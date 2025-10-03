@@ -28,7 +28,7 @@
         <!-- Imagen con caja informativa -->
         <div class="lg:w-1/2 relative">
             <div class="relative w-full h-[300px] sm:h-[400px] md:h-[500px] lg:h-[600px]">
-                <img src="./public/img/fondo1.png" alt="Jugador de fútbol en acción" 
+                <img src="https://fullsportplay.com/public/img/fondo1.png" alt="Jugador de fútbol en acción" 
                      class="w-full h-full object-cover rounded-lg shadow-lg hover:scale-105 transition-transform duration-500 ease-in-out">
             </div>
 

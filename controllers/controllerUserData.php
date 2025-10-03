@@ -282,6 +282,6 @@ if (isset($_POST['change-password'])) {
 
 // Si el usuario hace clic en el botón iniciar sesión ahora
 if (isset($_POST['login-now'])) {
-    header('Location: ../views/login.php');
+    header('Location: ../auth/login.php');
 }
 ?>

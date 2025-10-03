@@ -178,7 +178,7 @@
         }
 
         function selectTournament(id) {
-            window.location.href = "views/login.php?id=" + id;
+            window.location.href = "auth/login.php?id=" + id;
         }
     </script>
 </body>

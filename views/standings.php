@@ -1,7 +1,7 @@
 <?php
 session_start();
 if (!isset($_SESSION['email'])) {
-    header("Location: ../views/login.php");
+    header("Location: ../auth/login.php");
     exit();
 }
 require_once "../config/connection.php";
@@ -14,8 +14,8 @@ if (!$tournament_id) {
     exit();
 }
 
-// Fetch standings
-$stmt = $con->prepare("SELECT s.*, t.name as team_name 
+// Fetch standings with team logos
+$stmt = $con->prepare("SELECT s.*, t.name as team_name, t.logo as team_logo 
                        FROM standings s 
                        JOIN teams t ON s.team_id = t.id 
                        WHERE s.tournament_version_id = ?
@@ -93,6 +93,58 @@ $standings = $result->fetch_all(MYSQLI_ASSOC);
                 margin-left: 0;
                 width: 100%;
             }
+        }
+        .team-cell {
+            display: flex;
+            align-items: center;
+            gap: 1rem;
+            padding: 0.5rem 1rem;
+        }
+
+        .team-logo {
+            width: 30px;
+            height: 30px;
+            object-fit: contain;
+            border-radius: 50%;
+            background-color: rgba(255, 255, 255, 0.1);
+            padding: 2px;
+        }
+
+        .standings-table {
+            background: linear-gradient(to bottom, #1a1f2c, #161b26);
+            border-radius: 12px;
+            overflow: hidden;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+        }
+
+        .standings-header {
+            background: linear-gradient(to right, #2d3748, #1a202c);
+        }
+
+        .standings-row {
+            transition: all 0.2s ease;
+        }
+
+        .standings-row:hover {
+            background-color: rgba(255, 255, 255, 0.05);
+        }
+
+        .position-cell {
+            width: 40px;
+            text-align: center;
+            font-weight: 600;
+        }
+
+        .stats-cell {
+            width: 50px;
+            text-align: center;
+        }
+
+        .points-cell {
+            width: 60px;
+            text-align: center;
+            font-weight: 700;
+            color: #fff;
         }
     </style>
 </head>
@@ -193,39 +245,50 @@ $standings = $result->fetch_all(MYSQLI_ASSOC);
     </nav>
 
     <!-- Content -->
+    <!-- Content -->
     <div class="content" id="content">
         <div class="p-6">
             <h1 class="text-2xl font-bold mb-6">Tabla de Posiciones</h1>
 
             <div class="overflow-x-auto">
-                <table class="w-full bg-[#1E293B] rounded-lg overflow-hidden">
+                <table class="w-full standings-table">
                     <thead>
-                        <tr class="bg-[#2D3748] text-white">
-                            <th class="p-3 text-left">Posición</th>
-                            <th class="p-3 text-left">Equipo</th>
-                            <th class="p-3 text-center">PJ</th>
-                            <th class="p-3 text-center">G</th>
-                            <th class="p-3 text-center">E</th>
-                            <th class="p-3 text-center">P</th>
-                            <th class="p-3 text-center">GF</th>
-                            <th class="p-3 text-center">GC</th>
-                            <th class="p-3 text-center">DG</th>
-                            <th class="p-3 text-center">Pts</th>
+                        <tr class="standings-header">
+                            <th class="p-4 text-left text-sm font-semibold text-gray-300">Pos</th>
+                            <th class="p-4 text-left text-sm font-semibold text-gray-300">Equipo</th>
+                            <th class="p-4 text-center text-sm font-semibold text-gray-300">PJ</th>
+                            <th class="p-4 text-center text-sm font-semibold text-gray-300">G</th>
+                            <th class="p-4 text-center text-sm font-semibold text-gray-300">E</th>
+                            <th class="p-4 text-center text-sm font-semibold text-gray-300">P</th>
+                            <th class="p-4 text-center text-sm font-semibold text-gray-300">GF</th>
+                            <th class="p-4 text-center text-sm font-semibold text-gray-300">GC</th>
+                            <th class="p-4 text-center text-sm font-semibold text-gray-300">DG</th>
+                            <th class="p-4 text-center text-sm font-semibold text-gray-300">Pts</th>
                         </tr>
                     </thead>
                     <tbody>
                         <?php foreach ($standings as $index => $team): ?>
-                            <tr class="text-gray-300 border-b border-gray-700">
-                                <td class="p-3"><?php echo $index + 1; ?></td>
-                                <td class="p-3"><?php echo htmlspecialchars($team['team_name']); ?></td>
-                                <td class="p-3 text-center"><?php echo $team['played']; ?></td>
-                                <td class="p-3 text-center"><?php echo $team['won']; ?></td>
-                                <td class="p-3 text-center"><?php echo $team['drawn']; ?></td>
-                                <td class="p-3 text-center"><?php echo $team['lost']; ?></td>
-                                <td class="p-3 text-center"><?php echo $team['goals_for']; ?></td>
-                                <td class="p-3 text-center"><?php echo $team['goals_against']; ?></td>
-                                <td class="p-3 text-center"><?php echo $team['goals_for'] - $team['goals_against']; ?></td>
-                                <td class="p-3 text-center font-bold"><?php echo $team['points']; ?></td>
+                            <tr class="standings-row border-b border-gray-700/50">
+                                <td class="position-cell p-4">
+                                    <?php echo $index + 1; ?>
+                                </td>
+                                <td class="team-cell">
+                                    <img 
+                                        src="<?php echo htmlspecialchars($team['team_logo']); ?>" 
+                                        alt="<?php echo htmlspecialchars($team['team_name']); ?>" 
+                                        class="team-logo"
+                                        onerror="this.src='../public/img/default-team-logo.png'"
+                                    >
+                                    <span class="font-medium"><?php echo htmlspecialchars($team['team_name']); ?></span>
+                                </td>
+                                <td class="stats-cell p-4"><?php echo $team['played']; ?></td>
+                                <td class="stats-cell p-4"><?php echo $team['won']; ?></td>
+                                <td class="stats-cell p-4"><?php echo $team['drawn']; ?></td>
+                                <td class="stats-cell p-4"><?php echo $team['lost']; ?></td>
+                                <td class="stats-cell p-4"><?php echo $team['goals_for']; ?></td>
+                                <td class="stats-cell p-4"><?php echo $team['goals_against']; ?></td>
+                                <td class="stats-cell p-4"><?php echo $team['goals_for'] - $team['goals_against']; ?></td>
+                                <td class="points-cell p-4"><?php echo $team['points']; ?></td>
                             </tr>
                         <?php endforeach; ?>
                     </tbody>

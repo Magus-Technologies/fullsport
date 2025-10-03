@@ -1,7 +1,7 @@
 <?php
 session_start(); // Debe ser session_start() con guion bajo
 if (!isset($_SESSION['email'])) {
-    header("Location: ../views/login.php");
+    header("Location: ../auth/login.php");
     exit();
 }
 require_once "../config/connection.php";
